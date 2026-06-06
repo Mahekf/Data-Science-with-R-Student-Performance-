@@ -1,0 +1,1171 @@
+---
+title: "Analyse des déterminants de la performance académique et identification de profils étudiants"
+subtitle: "Rapport réalisé dans le cadre du cours d'Économétrie"
+author: "Mahek Fatma ABO IZHAR et Qing JIN"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+    toc: true
+  html_document:
+    toc: true
+    toc_depth: 3
+    df_print: paged
+---
+
+\newpage
+
+```{r setup, include=FALSE}
+# Options globales pour tous les chunks
+knitr::opts_chunk$set(echo = TRUE,
+                      warning = FALSE,
+                      message = FALSE,
+                      fig.width = 7,
+                      fig.height = 5,
+                      fig.align = "center"
+                      )
+```
+
+
+```{r}
+# charger automtiquement les packages nécessaires
+pacman::p_load(ggplot2, dplyr, magrittr, broom, knitr, tidyverse, ggfortify, 
+               corrr, ggforce, factoextra, plotly, vtable, scales, broom, 
+               pacman, moments, ggdendro, kableExtra)
+
+# Lire le fichier des données situé dans le même dossier que le .Rmd
+student <- read.csv("student.csv")
+```
+
+# Introduction
+
+Avec l’évolution du mode de vie étudiant, les habitudes d’étude, l’usage des dispositifs numériques, les loisirs ainsi que le bien-être psychologique jouent un rôle déterminant dans les résultats scolaires. Il est donc essentiel de mieux comprendre les facteurs qui influencent la performance académique des étudiants.
+
+En nous appuyant sur une base de données intitulée *Student Performance*, portant sur les comportements et les résultats académiques des étudiants, nous cherchons à identifier les principaux déterminants de la réussite scolaire et la manière dont les variables comportementales sont associées. 
+
+Dans ce rapport, nous mobilisons plusieurs méthodes statistiques, notamment:
+  
+  * des analyses univariées
+  * des analyse bivariées
+  * une analyse en composantes principales (ACP)
+  * des méthodes de classification non supervisée (k-means & clustering hiérarchique)
+
+Ces approches nous permettent à la fois de mieux comprendre la structure des données et d’identifier différents profils d’étudiants.
+
+\bigskip
+
+## Problématique
+
+*Comment les différents aspects du comportement des étudiants, notamment leurs habitudes d’étude, leurs activités de loisir et leur état mental, influencent-ils leurs performances académiques, et dans quelle mesure les relations entre ces facteurs permettent-elles de structurer la population étudiante en profils distincts ?*
+
+\newpage
+
+# Partie I - Description de base des données
+
+Le jeu de données interprété dans ce projet provient de la plateforme kaggle et voici le lien: *https://www.kaggle.com/datasets/amar5693/student-performance-dataset*.
+
+L'objectif de cette partie est de présenter la structure générale de la base de données, de décrire les variables étudiées et de vérifier la qualité des données avant de procéder aux analyses.
+
+\medskip
+
+## 1.1 Structure du jeu de données
+
+Pour avoir un aperçu des données, voici les premières lignes du jeu de données:
+
+\medskip
+
+```{r}
+# Afficher les premières lignes du tableau
+head(student)
+```
+
+\medskip
+
+Nous commençons par examiner la dimension du jeu de données, ainsi que la nature des variables. 
+
+Il contient 5000 observations et 21 variables. 
+
+\medskip
+
+```{r}
+# Afficher le nombre de lignes et de colonnes
+dim(student)
+```
+
+\medskip
+
+Ces variables sont de nature variée: certaines sont quantitatives, comme le temps d'étude scolaire (*study_hours*) et le score d'examen (*exam_score*), tandis que d'autres sont qualitatives, comme le genre (*gender*) et le niveau académique (*academic_level*).
+
+\medskip
+
+```{r}
+# Afficher la structure des variables
+str(student)
+```
+
+\medskip
+
+## 1.2 Valeurs manquantes & lignes dupliquées
+
+Avant toute analyse, il est nécessaire de vérifier la présence de valeurs manquantes et celle d'observations dupliquées dans le jeu de données.
+
+\medskip
+
+```{r}
+# Compter le nombre de lignes dupliquées 
+sum(duplicated(student))
+```
+
+\medskip
+
+```{r}
+# Nombre de valeurs manquantes par variable
+missing_counts <- colSums(is.na(student)) %>%
+  as.data.frame() %>%
+  rename(nb_manquant = 1) %>%
+  tibble::rownames_to_column("Variable") %>%
+  kable(caption = "Nombre de valeurs manquantes par variable")
+
+missing_counts
+```
+
+\medskip
+
+Dans notre cas, aucune valeur manquante ou ligne dupliquée n’est observée, ce qui garantit la qualité du jeu de données et permet de poursuivre les analyses sans traitement préalable.
+
+\medskip
+
+## 1.3 Description détaillée des variables
+
+Dans ce rapport, l’ensemble des variables est pris en compte dans les analyses. Nous proposons ci-après une description détaillée de chaque variable, en précisant à la fois sa signification et ses principales caractéristiques statistiques.
+
+```{r echo=FALSE}
+# Construction d'un tableau descriptif des variables du jeu de données
+description <- data.frame(
+  
+  # Noms des variables
+  Variable = colnames(student),
+  
+  # Identification du type: Quant = quantitative ; Qual = qualitative
+  Type = ifelse(sapply(student, is.numeric), "Quant", "Qual"),
+  
+  # Pour les quantitatives: affichage de l'étendue des valeurs(min-max
+  Range = sapply(student, function(x) if (is.numeric(x)) 
+          paste(min(x, na.rm=TRUE), "-", max(x, na.rm=TRUE))  else NA),
+  
+  # Pour les qualitatives: affichage des modalités observées
+  Modalites = sapply(student, function(x) if (!is.numeric(x)) 
+          paste(unique(x), collapse = ", ") else NA),
+  
+  Description = c("Identifiant de l'étudiant",
+                  "Âge de l'étudiant",
+                  "Genre de l'étudiant",
+                  "Niveau académique",
+                  "Nb d'heures d'étude scolaire",
+                  "Nb d'heures d'étude individuel",
+                  "Nb d'heure de cours en ligne",
+                  "Nb d'heures sur les réseaux sociaux",
+                  "Nb d'heures de jeux vidéo",
+                  "Nb d'heures d'écran",
+                  "Nb d'heures de sommeil",
+                  "Nb de minutes d'activité physique",
+                  "Consommation de caféine (en mg)",
+                  "Présence d'emploi à temps partiel",
+                  "Présence d'échéances académiques proches",
+                  "Qualité de la connexion Internet",
+                  "Score de santé mentale",
+                  "Indice de concentration",
+                  "Niveau de burnout",
+                  "Score de productivité",
+                  "Score d'examen")
+)
+
+## Affichage plus joli du tableau
+description %>% kable(caption = "Description de variables",
+                      row.names = FALSE)
+```
+
+\medskip
+
+Nous pouvons regrouper les variables dans ce jeu de données en plusieurs groupes:
+
+\medskip
+
+* **Variable d'identification:** *student_id*
+  
+* **Variables socio-démographiques:** *age*, *gender*, *academic_level*
+  
+* **Variables liées au temps d'étude:** *study_hours*, *self_study_hours*, *online_classes_hours*
+  
+* **Variables liées aux loisirs numériques:** *social_media_hours*, *gaming_hours*, *screen_time_hours*
+  
+* **Variables liées au mode de vie:** *sleep_hours*, *exercise_minutes*, *caffeine_intake_mg*
+  
+* **Variables liées au bien-être:** *mental_health_score*, *focus_index*, *burnout_level*
+  
+* **Variables liées à la performance académique:** *exam_score*, *productivity_score*
+
+\medskip
+
+Parmi ces variables, certaines comme *part_time_job*, *upcoming_deadline*, et *internet_quality* fournissent des informations complémentaires sur la situation des étudiants. Elles seront analysées de manière secondaire.
+
+\smallskip
+
+Le résumé statistique suivant fournit une vue d’ensemble des principales caractéristiques numériques des variables étudiées.
+
+```{r echo = FALSE}
+# Sélection des variables quantitatives uniquement
+student_num <- student %>% select(where(is.numeric), -student_id)
+
+stat_summary <- data.frame(
+  
+  Variable = colnames(student_num),
+  
+  # Moyenne
+  Moyenne = sapply(student_num, function(x) mean(x, na.rm = TRUE)),
+
+  # Écart-type
+  Ecart_type = sapply(student_num, function(x) sd(x, na.rm = TRUE)),
+
+  # Valeur minimale
+  Min = sapply(student_num, function(x) min(x, na.rm = TRUE)),
+
+  # Premier quartile
+  `Q1` = sapply(student_num, function(x) quantile(x, 0.25, na.rm = TRUE)),
+
+  # Médiane
+  Median = sapply(student_num, function(x) median(x, na.rm = TRUE)),
+
+  # Troisième quartile
+  `Q3` = sapply(student_num, function(x) quantile(x, 0.75, na.rm = TRUE)),
+
+  # Valeur maximale
+  Max = sapply(student_num, function(x) max(x, na.rm = TRUE))
+)
+
+# Arrondir à 2 décimales
+stat_summary[-1] <- round(stat_summary[-1], 2)
+
+# Arrondir les résultats à deux décimales
+stat_summary <- stat_summary %>%
+                    mutate(across(-Variable, ~ round(.x, 2)))
+
+# Affichage du tableau récapitulatif
+kable(
+  stat_summary,
+  caption = "Résumé statistique des variables quantitatives",
+  row.names = FALSE
+)
+```
+
+\newpage
+
+# Partie II - Analyse Univariée
+## 2.1 Variable qualitative : *academic_level*
+
+Pour cette première approche, nous avons choisi d'étudier la variable *academic level*. En effet l'examen du niveau académique est essentiel pour quantifier la représentativité des différents parcours au sein de nos données.
+
+\medskip
+```{r}
+tab <- student %>%
+  # Pour compter le nombres d'individus 
+  count(academic_level) %>% 
+  
+  # On créer une nouvelle colonne avec % 
+  mutate(pourcentage = n/ sum(n) * 100) 
+
+tab  %>% kable(
+  caption = "Répartition des étudiants dans différentes filières"
+) # On affiche avec kable
+
+
+# On visualise avec ggplot le % des étudiants dans différentes filières
+ggplot(student, aes(x = academic_level, y = after_stat(count / sum(count)))) +
+  
+  # On choisit de réprésenter en barres 
+  geom_bar(color = "black", fill = "brown", alpha = 0.9) +
+  
+  # On utilise percent_format() pour transformer 0.1 en 10%
+  scale_y_continuous(labels = percent_format()) + 
+  
+  labs(
+    title = "Pourcentage des étudiants dans différentes filières", 
+    x = "Niveau d'étude", 
+    y = "Pourcentage (%)"
+  ) +
+  theme_minimal()
+```
+\medskip
+
+**Interprétation :** 
+
+Le tableau 1 met en évidence une répartition quasi uniforme de l'échantillon entre les trois cycles d'études. On observe que les lycéens, les étudiants en licence (Bac+3) et ceux en Master (Bac+5) représentent chacun environ un tiers de l'effectif total (33 %). Le diagramme en barres confirme cette homogénéité, malgré une très légère inflexion au niveau du Bac+3 qui n'altère pas l'équilibre global de la distribution. 
+
+
+## 2.2.1 Variable quantitative : *exam_score*
+
+La variable *exam_score* occupe une place cruciale dans ce dataset. Elle constitue la variable d'intérêt autour de laquelle s'articule l'ensemble de notre modélisation statistique et nos analyses.
+
+\medskip
+```{r}
+#1) Table de Statistiques
+student %>%
+  # On fait une table de stattistique pour l'exam_score
+  select(exam_score) %>% 
+  
+  # On utilise st() avec une sortie en kable
+  st(
+    out = "kable", 
+    title = "Statistiques Descriptives des résultats scolaires",
+    labels = c(exam_score = "Score d'Examen")
+  )
+```
+\medskip
+
+**Interprétation :** 
+
+Les résultats ($N = 5\,000$ étudiants) témoignent d'un niveau de difficulté élevé avec une moyenne de seulement 19/100. L'écart-type important (12) et l'étendue des notes, allant de 1 à 64/100, soulignent une forte hétérogénéité des performances au sein de l'échantillon
+
+\medskip
+```{r}
+#2) Histogramme - kurge - densité 
+
+# Nombre de colonnes dans notre data set
+n_obs <- nrow(student)
+
+ # choix de classes 
+K_sturges <- ceiling(1 + (10/3) * log10(n_obs))
+
+#On créer le graphe d'histogrammes avec en abcisse le 'score d'examen'
+ggplot(student, aes(x = exam_score)) + 
+  
+  # on prendra bins selon kurge 
+  geom_histogram(bins = K_sturges, color = "brown", aes(y = after_stat(density))) + 
+  
+  #on trace la ligne verticale de la moyenne des scores
+  geom_vline(aes(xintercept = mean(exam_score)), color = "green") +
+  
+  # Puis la densité 
+  geom_density(color = "black") +  
+   labs (
+     title = "Histogramme des résultats des étudiants", 
+     x = "Score d'examen"
+   ) + 
+     theme_minimal()
+   
+#3) On calcule le Coefficient d’asymétrie & Coefficient d’aplatissement 
+student %>% 
+  summarise(
+    Skewness = skewness(exam_score), 
+    Kurtosis = kurtosis(exam_score)
+  ) %>% kable() # affichage en kable 
+```
+\medskip
+
+**Interprétation :**
+
+* Aplatissement (Kurtosis = 2,55) : Avec un kurtosis proche de 3, la distribution n'est pas plate (comme une gaussienne). Cela suggére une dispersion des scores relativement large sans pic extrême.
+
+* Asymétrie (Skewness = 0,38) : Le coefficient de skewness étant positif, nous observons une asymétrie à droite (ou asymétrie positive), ainsi la distribution est étalée vers la droite. Cela confirme que la majorité des observations sont concentrées sur les scores faibles (inférieurs à la moyenne). Les notes supérieures à la moyenne sont donc de plus en plus rares.
+
+* Analyse Graphique : L'histogramme selon la règle de Sturges, confirme visuellement cette tendance. La courbe de densité atteint son sommet avant la moyenne (ligne verte), puis décroît progressivement, illustrant la difficulté de l'examen pour la majeure partie des étudiants.
+
+
+
+## 2.2.2 Variable quantitative : *burnout_level*
+
+Nous allons désormais étudier une deuxième variable quantitative : *burnout_level* afin de mesurer le degré d'épuisement des étudiants. Cet indicateur est crucial pour évaluer l'état de santé mentale des étudiants et son influence potentielle sur leurs résultats.
+
+\medskip
+```{r}
+# On fait un boxplot sur les score de burnout 
+ggplot(student, aes(x = "", y = burnout_level)) +  
+  
+  # on utilise boxplot en remplissant
+  geom_boxplot(fill = "#457B9D") + 
+  labs(
+    title = "Répartition du niveau de Burnout",
+    x = "", 
+    y = "Niveau de Burnout (Score)"
+  ) +
+  theme_minimal()
+
+ # calcule de la médiane des score de burnout
+median(student$burnout_level)
+
+ # calcule de la moyenne des score de burnout
+mean(student$burnout_level) 
+```
+\medskip
+
+**Interprétation :**
+
+Tout d'abord les lignes de moyenne et median se superposent car la median est 45.69 et la moyenne est 45.61 !
+La distribution du niveau de burnout révèle que 50% des étudiants (présente dans le boxplot) ont un score de 30 et 55 points, ce qui témoigne d'un niveau d'épuisement modéré pour la majorité. En outre, la médiane est de 45/100 montre que 50% des étudiants sont au dessous de ce seuil et l'autre 50% le dépasse. 
+Toutefois, l'analyse met en évidence des valeurs atypiques (outliers) aux deux extrémités de la distribution : d'une part, une minorité d'étudiants affiche une résilience élevée (scores inférieurs à 10), tandis qu'à l'opposé, quelques individus présentent un épuisement critique avec des scores dépassant 80 points.
+ 
+\newpage
+ 
+
+
+# Partie III - Analyse Bivariée
+## 3.1 Quantitative - Quantitative : *burnout_level* ~ *exam_score* avec régression linéaire
+
+Nous procédons désormais à une analyse bivariée entre *burnout_level* et *exam_score*. Notre objectif est de déterminer si l'épuisement exerce une influence significative sur les résultats académiques. Nous allons modéliser cette relation par une régression linéaire simple.
+
+\medskip
+```{r}
+#1) Modèle entre exam_score et burnout_level
+model_data <- student %>%
+  lm(exam_score ~ burnout_level, data = .) 
+
+ # on affiche le summary de notre modèle 
+summary(model_data)
+```
+\medskip
+
+**Interprétation :**
+
+On extrait les informations : Coefficients (Intercept) estimated = 34.6 est le b_chap estimé 
+et Coefficients (*burnout_level*) =  -0.3472 est le a_chap estimé.
+L'estimation du modèle de régression linéaire, où le score à l'examen ($Y$) est expliqué par le niveau de burnout ($X$), nous donne l'équation suivante : *exam_score* = -0.35 * *burnout_level* + 34.64
+Cela indique une relation inverse entre les deux variables.
+
+Multiple R-squared = 0.1663 signifie le niveau de burnout explique à lui seulement 16 % de la variabilité des scores à l'examen.
+
+Erreur standard des résidus = 11,08 est l'écart moyen entre les scores observés et les scores prédits par notre modèle.
+
+La p-value < 0.05 extrêmement faible confirme que le burnout est un facteur prédictif significatif de l'échec ou de la réussite. Toutefois, le $R^2$ de 16,6 % suggère que, bien que le burnout soit influent, il n'explique qu'une partie minoritaire de la variance. La performance académique est un phénomène multidimensionnel : d'autres facteurs non inclus dans ce modèle simple (temps de sommeil, heures d'étude, concentration...) jouent un rôle déterminant que nous analyserons dans la suite de ce rapport. 
+
+\medskip
+```{r}
+#2) Graphique : Régression linéaire de notre modèle du résultats scolaires en 
+# fonction des score de burnout 
+ggplot(student, aes(x = burnout_level, y = exam_score)) +
+  
+   # les points 
+  geom_point(color = "darkblue") +
+  
+   # La droite de régression
+  geom_smooth(method = "lm", color = "red") +
+  labs(title = "Régression linéaire : Relation entre l'épuisement et les résultats scolaires",
+       x = "Score de Burnout",
+       y = "Score à l'examen")
+
+```
+\medskip
+
+**Interprétation :**
+
+Le nuage de points confirme la tendance calculée par notre modèle. La droite de régression (en rouge) présente une pente négative, ce qui illustre graphiquement la corrélation inverse entre l'épuisement et la performance. 
+
+\medskip
+```{r}
+#3) Analyse de résidus vs valeurs ajustées : Vérifier  l'hypothèse de linéarité
+ggplot(model_data, aes(x = .fitted, y = .resid)) +
+  
+   # les points 
+  geom_point(color = "darkblue", alpha = 0.5) +
+  
+  # la ligne de loess
+  geom_smooth(method = "loess", color = "red", se = FALSE) + 
+  labs(title = "Diagnostic : Résidus vs Valeurs Ajustées",
+       x = "Valeurs prédites (Score attendu)",
+       y = "Résidus (Erreurs de prédiction)") 
+```
+\medskip
+
+**Interprétation :**
+
+Linéarité : La ligne rouge (LOESS) est globalement horizontale et se confond avec la ligne du zéro. Cela confirme que la relation entre le burnout et le score est bien linéaire
+
+\medskip
+```{r}
+# 4) QQplot - Normailité - Après avoir vérifié que la relation est une droite 
+#(linéarité), on vérifie que les erreurs du modèle (les résidus) suivent une loi 
+#normale (moyenne = 0) pour cela on trace à l’abscisse les quantiles de la loi 
+#normale et à l’ordonnée les quantiles empiriques des résidus standardisées
+ggplot(model_data, aes(sample = .resid)) +
+  stat_qq() + 
+  stat_qq_line(color = "red") +
+  labs(title = "Droite de Henry (QQ-Plot)",
+       subtitle = "Vérification de la normalité des résidus",
+       x = "Quantiles théoriques",
+       y = "Sample : Quantiles des résidus")
+```
+\medskip
+
+**Interprétation :**
+
+On observe que la majorité des points suit la droite de Henry (en rouge), ce qui valide l'hypothèse de normalité des résidus. Le léger décollement des points par rapport à la droite aux deux extrémités signale la présence de quelques observations extrêmes. Cela indique que pour certains profils atypiques, le niveau de burnout n'explique pas totalement le score obtenu. 
+
+\medskip
+```{r}
+#5) Homoscédasticité - scale location - Permet de vérifier si les résidus ont 
+#la meme variance sigma^2
+ggplot(model_data, aes(x = .fitted, y = sqrt(abs(.stdresid)))) +
+  geom_point(alpha = 0.5) + 
+  labs (
+    title = "Graphique Scale-Location : Vérification de l'homoscédasticité",
+    x = "Valeurs ajustées (Fitted values)", 
+    y = "sqrt(|Résidus standardisés|)"
+  ) + theme_minimal()
+```
+\medskip
+
+**Interprétaion**
+
+Le graphique Scale-Location permet de vérifier l'hypothèse de constance de la variance des résidus ($\sigma^2$). On observe que les points se répartissent de manière homogène sur l'ensemble du spectre des valeurs prédites, sans former de structure particulière (comme un entonnoir ou une courbe). En résumé, le modèle est stable : la précision de nos prédictions reste constante, peu importe le score prédit
+
+\medskip
+```{r}
+#6) Distance de Cook - Permet de détecter les valeurs trop élevées qui peuvent 
+#influencer notre modèle
+
+# le modèle entre score d'examen et le burnout 
+tab <- student %>%
+  lm(exam_score ~ burnout_level, data = .) 
+
+# On visualise 
+ggplot(data = NULL, aes(x = seq_along(cooks.distance(tab)), y = cooks.distance(tab))) +
+  geom_point() +
+  labs( x = "Nombre d'observations", 
+        y = "Distance de Cook", 
+        title ="Distance de Cook"
+      )
+```
+\medskip
+
+**Interprétation**
+
+Un point se détache nettement de la masse des données (> 0.0075) : sa présence seule modifie sensiblement l'estimation de la pente de notre régression. Bien que la majorité des données soit concentrée à des niveaux de distance faibles, ce profil atypique mérite une attention particulière.
+
+\medskip
+```{r}
+#7) residuals vs leverage - Pour avoir la cause des points influents 
+
+# Pour extraire .hat et .std.resid 
+model_data <- augment(tab) 
+
+# On visualise 
+ggplot(model_data, aes(x = .hat, y = .std.resid)) +
+  geom_point(aes(size = .cooksd), alpha = 0.5) + # Taille selon cook
+  labs(title = "Résidus vs Levier (Taille = Distance de Cook)",
+       x = "Levier (Leverage)",
+       y = "Résidus standardisés")
+```
+\medskip
+
+**Interpréation**
+
+En bas à gauche (levier petit et résidus aussi) : Ce sont les étudiants "modèles". Ils ont un niveau de burnout classique et leurs notes suivent exactement ce que la logique prévoit. Ils stabilisent la droite                                                       
+Les points qui "s'envolent" vers la droite (levier plus grand et résidus aussi) : L'étudiant est extrême et il contredit la tendance. C'est l'étudiant qui a un burnout atypique et une note inexplicable
+
+\medskip
+
+## 3.2 Quantitative - Quantitative : *productivity_score* ~ *exam_score* - Coefficiant de corrélation 
+
+Cette étape a pour but d'évaluer le lien entre l'efficacité du travail et la réussite aux examens. Pour cela, nous utilisons le coefficient de Pearson pour mesurer l'évolution de ces deux variables. 
+
+\medskip
+```{r}
+student %>%
+  # on choisit ces 2 variables 
+  select(productivity_score, exam_score) %>% 
+  
+  # on utilise la méthode de Pearson 
+  cor(method = "pearson") %>% kable(caption = "Coefficiant de Corrélation", digit = 2) 
+
+# On visualise le lien entre productivité et score en examen 
+ggplot(student, aes(x=productivity_score, y=exam_score)) +
+  geom_point(color = "brown", size = 0.5) +
+  labs (
+    title = "Dépendance des résultats scolaires et la productivité", 
+    x = "Productivité", 
+    y = "Résulats scolaires"
+  )
+```
+\medskip
+
+**Interprétation**
+
+L'analyse de corrélation de Pearson affiche un coefficient élevé de 0,886, indiquant une relation linéaire positive et très forte entre la productivité et les résultats scolaires. 
+Graphique : Le nuage de points confirme cette dépendance
+
+
+**Nous avons vu que les résultats scolaires sont bien inflencés par le burnout ainsi que la productivité. Mais cela est-il suffisant ? Nous allons maintenant faire une analyse synthétique en séparant par 3 groupes (temps d'ecran(heure), temps d'étude(heure) et le bien-etre(score sur 100))**
+
+\medskip
+```{r}
+student %>%
+  # On sélectionne la cible et les 3 variables de temps d'écran
+  select(exam_score, social_media_hours, gaming_hours, screen_time_hours) %>%
+  
+  # On transforme le format pour ggplot
+  pivot_longer(cols = -exam_score, names_to = "Type_Activite", values_to = "Heures") %>%
+  
+  ggplot(aes(x = Heures, y = exam_score, color = Type_Activite)) +
+  
+   # Les points
+  geom_point(alpha = 0.4) +
+  
+   # La ligne de tendance
+  geom_smooth(method = "lm", color = "black") +
+  
+  # On séparer en 3 graphiques
+  facet_wrap(~Type_Activite) + 
+  theme_minimal() +
+  labs(title = "Impact sur les notes en fonction du temps d'écran",
+       x = "Nombre d'heures",
+       y = "Score à l'examen")
+
+
+student %>% 
+  # les 3 variables de temps d'études
+  select(exam_score, study_hours, self_study_hours, online_classes_hours) %>%
+  pivot_longer(cols = -exam_score, names_to = "Travail_Fournis", values_to = "Heures") %>%
+  ggplot(aes(x = Heures, y = exam_score, color = Travail_Fournis)) +
+  geom_point(alpha = 0.4) + 
+  geom_smooth(method = "lm", color = "black") + 
+  facet_wrap(~Travail_Fournis) +
+  theme_minimal() +
+  labs(title = "Impact sur les notes en fonction des heures d'études",
+       x = "Nombre d'heures",
+       y = "Score à l'examen")
+
+
+student %>%
+  # les 4 variables de santé mentale, bien-etre
+  select(exam_score, focus_index, burnout_level, productivity_score, mental_health_score) %>%
+  pivot_longer(cols = -exam_score, names_to = "Bien_etre", values_to = "Score") %>%
+  
+  ggplot(aes(x = Score, y = exam_score, color = Bien_etre)) +
+  geom_point(alpha = 0.4) + # Les points
+  geom_smooth(method = "lm", color = "black") + 
+  facet_wrap(~Bien_etre) + 
+  theme_minimal() +
+  labs(title = "Impact sur les notes en fonction du Bien-etre",
+       x = "Score",
+       y = "Score à l'examen")
+```
+\medskip
+
+**Interprétation**
+
+* Le premier graphique : On voit que plus on passe du temps en écran (ex:réseaux sociaux, jeux vidéos...), plus les notes sont en diminution
+
+* Le deuxième graphique : On voit que plus on passe du temps à étudier, plus les notes sont en augemention. Cette augmentation des notes est plus importante si l'étudiant passe du temps à étudier en classe, une lègère augmentation pour le travail fourni par soi-meme et presque pas d'impacte sur les notes si on prends des cours en ligne. 
+
+* Le troisième graphique : *le burnout et productivité deja étudié*. On voit aussi que si la concentration, la santé mentale sont bons, alors l'étudiant a plus de chance de réussir 
+
+\medskip
+
+## 3.3 Quantitative et Qualitative : *exam_score* ~ *gender*
+
+Cette section examine la répartition des scores à l'examen en fonction du genre. Le genre de l'étudiant induit-il une variation des résultats académiques ?
+
+\medskip
+```{r}
+# 1) On fait le boxplot entre genre et score d'examen 
+ggplot(student, aes(x=gender, y=exam_score)) +
+  
+  # On choisit de les remplir 
+  geom_boxplot(fill = "brown") +
+  
+  # La ligne horizantale de la moyenne du score 
+  geom_hline(yintercept = mean(student$exam_score), color = "green") +
+  labs(title = "Comparaison des résultats scolaires selon le Genre",
+       x = "Genre", y = "Score d'examen") +
+  theme_minimal()
+
+student %>%
+  # Grouper par genre 
+  group_by(gender) %>% 
+  
+  summarise(
+    #compter les individus 
+    effectif = n(), 
+    moy = mean(exam_score),
+    mediane = median(exam_score), 
+    Ecart_type = sd(exam_score)
+  ) %>% kable (caption = "Statistiques du score par genre")
+
+#3) Test ANOVA
+aov(exam_score ~ gender, data = student)  %>% summary() 
+```
+\medskip
+
+**Interprétation** 
+
+* Graphique & table : L'analyse comparative révèle une forte similarité des résultats scolaires entre les différents genres. L'écart interquartile est quasiment identique pour les trois groupes, avec 50 % des étudiants (hommes, femmes et autres) obtenant un score compris entre 10 et 35 points. Les médianes ne présentent que des variations négligeable. Bien qu'il y a des points abérrants pour les étudiants massculins et féminins qui ont une note supérienrer à 55/100. D'après le tableau, les scores moyens sont extrêmement proches entre 18,46 et 19,02. On observe également que la médiane est très proche pour chaque groupe (entre 17 à 18).
+
+* Pour confirmer l'absence de différence visuelle entre les genres, nous avons réalisé un test ANOVA. Les résultats indiquent une p-value de 0,371 > 0,05 (pas rejet de Ho). Donc Il n'existe donc aucune différence statistiquement significative entre les moyennes des scores à l'examen selon le genre
+
+\medskip
+
+## 3.4 Quantitative et Qualitative : *academic_level* ~ *exam_score*
+
+Cette section analyse la relation entre le niveau d'études et les résultats obtenus. L'objectif est de déterminer si, au-delà des comportements individuels (temps d'étude, temps d'écran...), le niveau académique constitue t-il un facteur déterminant de la performance à l'examen ?
+
+\medskip
+```{r}
+# On fait les boxplot des différents niveaux d'études 
+ggplot(student, aes(x = academic_level, y = exam_score, fill = academic_level)) +
+  geom_boxplot(alpha = 0.9) +
+  
+  # ligne horizantale de la moyenne d'exam_score 
+   geom_hline(yintercept = mean(student$exam_score), color = "black") + 
+  theme_minimal() +
+  labs(title = "Répartition des scores par niveau académique",
+       x = "Niveau d'études",
+       y = "Score à l'examen") +
+  theme(legend.position = "none")
+```
+\medskip
+
+**Interprétation**
+
+Graphique : Le graphique montre une grande stabilité des résultats scolaires quel que soit le niveau d'études. Les boîtes à moustaches sont parfaitement alignées sur la moyenne globale de 18,8/100, avec des médianes quasi identiques autour de 18. Cela suggère que le niveau académique n'est pas un facteur déterminant pour expliquer le score moyen. Cependant, la répartition des valeurs atypiques varie : on observe une concentration de scores élevés (supérieurs à 55/100) plus marquée au Lycée et en Master qu'en Licence. Cependant ces performances exceptionnelles restant des cas isolés. 
+
+\medskip
+
+## 3.5 Qualitative et Qualitative : *academic_level* ~ *genre*
+
+Nous analyserons ici la répartition des hommes et des femmes dans différentes fillières.
+
+\medskip
+```{r}
+#1) Table de Contingence 
+table(student$academic_level, student$gender) %>% 
+  
+  # margin = 1 (% par ligne) ou # margin = 2 (% par colonne)
+  prop.table(margin = 2) %>% 
+  
+  kable(digits = 2, caption = "Répartition du genre au sein de chaque niveau académique")
+
+#2) Représentons graphiquement ce que nous venons d’obtenir
+
+#On définit l'axe X = niveaux d'études et on utilise 
+#le genre pour la couleur de remplissage (fill)
+ggplot(student, aes(x = academic_level, fill = as.factor(gender))) +
+  geom_bar(position = "fill") +
+  
+  # Transformer l'axe Y en format pourcentage % 
+  scale_y_continuous(labels = scales::percent) +
+  
+  labs(title = "Proportion H/F par niveau académique",
+       x = "Niveau Académique",
+       y = "Pourcentage",
+       fill = "Genre") +
+  theme_minimal()
+
+#3) Test de khi-deux 
+chisq.test(student$academic_level, student$gender)
+```
+\medskip
+
+**Interprétation**
+
+* Table de Contingence & Graphique : On observe que les effectifs sont répartis de manière quasi équitable (environ 33 % par catégorie), montrant que chaque genre est représenté de façon identique à tous les niveaux du parcours académique (Lycée, Licence, Master).
+
+* Test de khi-deux : On voit que p-value = 0.3182 > 0.05 confirme il n'y a pas d'influence entre le genre et le niveau d'étude
+
+\newpage
+
+# Partie IV - Analyse en composantes principales (ACP)
+
+Afin de résumer la structure des données et d’en réduire la dimension tout en conservant autant d’information que possible, nous réalisons une analyse en composantes principales (ACP). Pour cette analyse, nous retenons uniquement les variables quantitatives pertinentes ; les variables qualitatives, l’identifiant des étudiants (*student_id*), ainsi que les variables discrètes qui ne prennent que la valeur 0/1 (*part_time_job*, *upcoming_deadline*, *internet_quality*) sont exclus. L’ensemble des variables sélectionnées est regroupé dans l’objet *student_acp*.
+
+\smallskip
+
+```{r}
+student_acp <- student %>%
+  select(where(is.numeric), -c(student_id, part_time_job, upcoming_deadline, internet_quality))
+```
+
+\medskip
+
+## 4.1 Matrice de corrélation
+Nous commençons par étudier les relations linéaires entre les variables quantitatives à travers une matrice de corrélation, ce qui permet de visualiser la corrélation de chaque groupement des variables et d'identifier les corrélations les plus fortes.
+
+\medskip
+```{r}
+# Calculer la matrice de corrélation de Pearson entre les variables quantitatives
+student_acp %>%
+  corrr::correlate(use = "pairwise.complete.obs", method = "pearson", quiet = TRUE) %>% 
+  
+  # Représenter graphiquement la matrice de corrélation
+  corrr::rplot() +
+  
+  # Ajouter un titre au graphique
+  labs(title = "Matrice des correlations - Influence sur les performance académiques") +
+  
+  theme_minimal() +
+  
+  # Ajuster la lisibilité des étiquettes des axes
+  theme(
+    axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 8),
+    axis.text.y = element_text(vjust = 0.5, hjust = 1, size = 8)
+  )
+```
+\medskip
+
+La matrice de corrélation met en évidence une forte relation positive entre les variables liées à la performance académique, notamment exam_score et productivity_score.Elle montre également que le temps d’étude scolaire (*study_hours*) est positivement associé aux performances des étudiants. En revanche, aucune relation nette ne semble être entre les performances et le temps consacré à l’auto-apprentissage (*self_study_hours*) ou aux cours en ligne (*online_classes_hours*).
+
+Par ailleurs, Un niveau élevé de burn-out est associé à une moindre performance académique et le temps de sommeil présente une corrélation négative avec le burn-out. Enfin, les activités de loisirs numériques semblent liées à une diminution de la concentration (*focus_index*), tandis qu’un meilleur état de santé mentale (*mental_health_score*) est associé à une meilleure concentration et à une productivité plus élevée.
+
+Il est important de noter que ces corrélations ne permettent pas de confirmer des relations de causalité, mais uniquement des liens entre variables.
+
+\medskip
+
+## 4.2 Variance expliquée par les composantes principales
+
+```{r}
+# Réaliser l'analyse en composantes principales avec centrage et réduction des variables
+pco <- prcomp(student_acp, center = TRUE, scale. = TRUE)
+
+# Afficher le résumé statistique de l'ACP
+summary(pco)
+```
+\medskip
+
+```{r Screeplot}
+pca <- tidy(pco, matrix = "pcs")  #Tableau de variance expliquée
+
+# Tracer le screeplot
+ggplot(pca, aes(x= PC)) +
+  geom_col(aes(y = percent), fill = "blue") +
+  geom_line(aes(y = cumulative), color = "red", size = 2, linewidth = 1) +
+  geom_point(aes(y = cumulative), color = "black", size = 2) +
+  geom_text(aes(y = percent, label = paste0(percent*100, "%")),
+            vjust = -0.5, size = 2) +
+  geom_hline(aes(yintercept = 0.8), color = "yellow", linetype = "dashed")+
+  scale_x_continuous(breaks = seq(0, 15)) +
+  scale_y_continuous(breaks = c(0.8, seq(0, 1, by = 0.2))) +
+  labs(title = "Variance expliquée par les composantes principales",
+      x = "Dimensions",
+      y = "Pourcentage de la variance totale expliquée")
+
+# Alternative proposé par le diapo de CM:
+# fviz_eig(pco, addlabels = TRUE)
+```
+\medskip
+
+Selon le graphique, pour avoir 80% de variance totale expliquée, il nous faut prendre au moins 9 dimensions, ce qui montre une faible capacité de réduction de dimension de cet ACP. Les premières composantes n’expliquant qu’une part limitée (34.728%) de la variance totale dont 23.754% pour PC1 et 10.974% pour PC2. 
+
+\medskip
+
+## 4.3 Cercle des corrélations
+
+```{r}
+# Extraire les contributions des variables aux composantes principales
+var <- tidy(pco, matrix = 'v')
+
+# Transformer en format large
+wider_var <- var %>%
+                pivot_wider(names_from = PC, values_from = value) %>%
+                rename_with(~ paste0("PC", .x), .cols = -column)
+
+# Extraire les pourcentages expliqués par PC1 et PC2
+pc1_perc <- pca$percent[pca$PC == 1]*100
+pc2_perc <- pca$percent[pca$PC == 2]*100
+
+# Tracer le cercle de corrélation
+ggplot(wider_var, aes(x = PC1, y = PC2)) +
+  ggforce::geom_circle (aes(x0 = 0, y0 = 0, r = 1)) +
+  geom_segment(aes(x = 0, y = 0, xend = PC1, yend = PC2, color = column),
+               arrow = arrow(length = unit(0.2, "cm")), size = 1) +
+  geom_text(aes(label= column), hjust = -0.2, vjust = 0.5, size = 2) +
+  coord_fixed() +
+  labs(title = "Projection des variables dans le cercle des corrélations (PC1-PC2)",
+       x = paste0("PC1 (", pc1_perc, "%)"),
+       y = paste0("PC2 (", pc2_perc, "%)"))
+
+# Alternative proposée pendant le deuxième TP noté
+# fviz_pca_var(pco, repel = TRUE)
+
+```
+\medskip
+
+La variable burnout_level contribue le plus positivement à la deuxième composante principale (PC2), tandis que les variables exam_score et productivity_score contribuent fortement et négativement à la première composante principale (PC1). Il convient également de noter que le temps de sommeil a une contribution négative significative à PC1 et que la concentration contribue négativement à PC2.
+
+En effet, le premier axe (PC1) semble opposer, du côté négatif, les variables liées à la performance académique et à la concentration, aux variables liées aux facteurs de fatigue et de distraction, comme *burnout_level* et *social_media_hours*. Le second axe (PC2) semble refléter une distinction entre les variables associées au bien-être comme *burnout_level* du côté positif et celles associées au mode de vie telles que *sleep_hours* et *exercise_minutes*.
+
+Cela peut s’expliquer par l’hétérogénéité des variables, qui mesurent des dimensions différentes (étude, loisirs, bien-être, mode de vie). L’ACP reste néanmoins utile comme outil exploratoire, car elle permet de faire apparaître les grandes oppositions entre variables.
+
+\medskip
+
+## 4.4 Projection des individus
+
+Le gradient au long de PC1 et PC2 est bien visible dans la projection des individus. Les étudiants situés du côté négatif de PC1 présentent des scores d’examen plus élevés, tandis que ceux du côté positif sont davantage associés à des niveaux élevés de burnout. Quant au second axe (PC2), plus un individu se situe du côté négatif, plus potentiellement il présente un bon état mental et une habitude de vie propre. La coloration des individus selon le niveau de burnout confirme cette interprétation, les individus les plus fatigués étant majoritairement situés dans les zones inférieures du graphique.
+
+\medskip
+```{r projection des individus}
+# Projeter les individus sur les composantes principales obtenues par l'ACP
+aug_pco <- augment(pco, data = student_acp)
+
+# Représenter les étudiants sur le plan formé par les deux premières composantes 
+# principales en les colorant selon le score d'examen
+ggplot(aug_pco, aes(x = .fittedPC1, y = .fittedPC2, color = exam_score)) +
+  
+  # Ajouter les points correspondant aux étudiants
+  geom_point(aes(x = .fittedPC1, y = .fittedPC2), size = 0.5) +
+  
+  # Ajouter les identifiants des étudiants sur le graphique
+  geom_text(aes(label= .rownames), hjust = -0.2, vjust = 0.5, size = 1.5) +
+  
+  # Appliquer la même échelle sur les deux axes
+  coord_fixed() +
+  
+  # Nommer les axes en indiquant la part de variance expliquée par chaque 
+  # composante
+  labs(title = "Projection des étudiants selon le score d'examen",
+       x = paste0("PC1 (", pc1_perc, "%)"),
+       y = paste0("PC2 (", pc2_perc, "%)"))
+
+
+# Représenter les étudiants sur le plan formé par les deux premières composantes 
+# principales en les colorant selon le niveau de burn-out
+ggplot(aug_pco, aes(x = .fittedPC1, y = .fittedPC2, color = burnout_level)) +
+  geom_point(aes(x = .fittedPC1, y = .fittedPC2), size = 0.5) +
+  geom_text(aes(label= .rownames), hjust = -0.2, vjust = 0.5, size = 1.5) +
+  coord_fixed() +
+  labs(title = "Projection des étudiants selon le niveau de burn-out",
+       x = paste0("PC1 (", pc1_perc, "%)"),
+       y = paste0("PC2 (", pc2_perc, "%)"))
+
+# Alternative proposée pendant le TP7
+# autoplot(pco, data = student_continue, size = 0.5, color = 'sleep_hours')
+```
+
+\newpage
+
+
+# Partie V - Classification non supervisée : K-means
+
+Après avoir exploré la structure des données avec l'ACP, nous appliquons maintenant une méthode de classification non-supervisée afin d'identifier différents profils d'étudiants.
+
+\medskip
+
+## 5.1 Choix du nombre de clusters
+
+Pour déterminer le nombre optimal de groupes, nous utilisons la méthode de coude.
+
+\medskip
+```{r}
+# Déterminer le nombre optimal de clusters (méthode du coude)
+fviz_nbclust(student_acp, kmeans, method = "wss") +
+  labs(
+    title = "Méthode du coude pour le choix du nombre de clusters",
+    x = "Nombre de classes",
+    y = "Variance totale intra-classe"
+  )
+```
+\medskip
+
+À partir du graphique, on peut déduire que le nombre optimal de cluster est de 3. Comme le coude de la courbe se situe autour de k=3, ce qui suggère que ce nombre constitue un bon compromis entre simplicité et qualité de la classification.
+
+\medskip
+
+## 5.2 Application du K-means
+
+```{r}
+# Fixer une graine pour reproductibilité
+set.seed(123)
+
+#Appliquer K-means (avec 3 clusters)
+res <- kmeans(student_acp, centers = 3, nstart = 25)
+
+# Ajouter les clusters dans la base de données
+student_acp$cluster <- res$cluster
+
+# Afficher l'effectif de chaque cluster
+table(student_acp$cluster)
+
+# Visualiser les clusters sur le plan des deux premières composantes de l'ACP
+fviz_cluster(res, student_acp, pointsize = 1, labelsize = 6) +
+  labs(title = "Classification K-means projetée sur le plan PC1-PC2")
+```
+
+\medskip
+
+Le graphique de classifications K-means projeté sur le plan des deux premières composantes prinicipales met en évidence une séparation partielle des groupes,mais avec un recouvrement important entre les clusters.
+
+Cette superposition s'explique en grande partie par le fait que les deux premières dimensions n'expliquent qu'une part limitée de la variance totale (environs 33%). Ainsi, la structure réelle des données, qui est éventuellement multidimensionnelle, est projeté sur un espace bidimensionnel, ce qui entraîne une perte siginificative d'information et rend ambigüe les frontières entre groupes. 
+
+Cela reste néanmoins cohérent avec les résultats de l’ACP, qui indiquaient déjà une structure continue des données plutôt qu’une organisation en groupes distincts.
+
+\medskip
+
+## 5.3 Caractéristiques moyennes des clusters
+
+Pour mieux interpréter la classification obtenue, il est utile d’examiner les caractéristiques moyennes de chaque cluster, afin d’identifier d’éventuelles différences de comportement, de bien-être ou de performance entre groupes.
+
+\medskip
+```{r}
+# Calculer la moyenne de chaque variable par cluster
+student_acp %>%
+  group_by(cluster) %>%
+  summarise(
+    across(everything(), ~ mean(.x, na.rm = TRUE))) %>%
+
+  # Transformer les clusters en colonnes
+  column_to_rownames("cluster") %>%
+  t() %>%
+  as.data.frame() %>%
+  rownames_to_column("Variable") %>%
+
+  # Arrondir les valeurs
+  mutate(
+    across(-Variable, ~ round(as.numeric(.x), 2))) %>%
+
+  # Afficher le tableau
+  kable(
+    caption = "Profils moyens des groupes issus du K-means",
+    row.names = FALSE
+  )
+```
+\medskip
+
+Selon le tableau présentant les caractéristiques moyennes de chaque cluster, les trois groupes issus du K-means présentent des profils relativement proches. En particulier, les scores moyens d’examen se situent autour de 18/100 dans chacun des clusters, ce qui suggère une faible différenciation des groupes en termes de performance académique.
+
+Les tendances comportementales apparaissent également assez similaires d’un groupe à l’autre : le temps d’étude et le temps d’écran présentent des moyennes comparables entre clusters. De même, le niveau de burnout se situe globalement entre 42 et 48, tandis que les scores de productivité, de santé mentale et de concentration restent relativement homogènes d’un groupe à l’autre.
+
+Ces résultats suggèrent que la classification K-means ne met pas en évidence des profils nettement séparés, ce qui est cohérent avec le recouvrement observé dans la projection des clusters sur le plan factoriel.
+
+\newpage
+
+# Partie VI - Clustering Hiérarchique
+
+Après avoir analysé les relations entre les variables, nous cherchons maintenant à comprendre comment les étudiants se regroupent naturellement. L'objectif de cette partie est de construire une typologie de profils : peut-on identifier des groupes homogènes (ex: les "étudiants productifs mais stressés", les "profils équilibrés" ou autres) ?
+
+\medskip
+```{r}
+#1) Calcul de la distance (euclidienne)
+matrice.distance <- student %>% 
+  # Garder que les variables quantitatives et les Id student sont inutiles 
+  select(where(is.numeric), -student_id) %>% 
+  
+  # scale() est indispensable pour que les variables soient comparables
+  scale() %>% 
+  
+  # On choisit de utiliser la methode euclidienne pour calculer la distance intra-classe 
+  dist(method = "euclidean") 
+
+
+#2) Clustering : L'algorithme regroupe les étudiants grace aux distances calculées. 
+#La méthode de Ward cherche à créer des groupes les plus compacts possibles. 
+temp.clust <- hclust(matrice.distance, method = "ward.D2")
+temp.clust
+
+#3) Visualisation (le dendrogramme)
+ggdendrogram(temp.clust, rotate = FALSE, size = 2) +
+  labs(title = "Dendrogramme des profils étudiants") +
+  theme_minimal()
+```
+\medskip
+
+**Interprétation**
+
+Le clustering a été effectué sur l'intégralité de l'échantillon, soit 5 000 étudiants. On a utilisé la méthode de Ward (mesure inter-classe - entre les groupes) combinée à la distance euclidienne (mesure intra-classe - entre les individus). On voit le dendrogramme représenté par l'axe horizontal (X) représente les étudiants individuels (ou groupes d'étudiants) et l'axe vertical (Y) représente la distance (ou perte d'inertie).
+
+\medskip
+```{r}
+# Choix du nombre de classes : Diagramme d’inertie
+
+# On extrait les 'hauteurs' du dendrogramme
+inertie <- sort(temp.clust$height, decreasing = TRUE)
+
+# On crée un graphique avec les 20 premiers sauts d'inertie
+ggplot(tibble(nodes = 1:20, value = inertie[1:20])) +
+  
+  # axe X = nombre de classes et axe Y = valeur du saut/inertie
+  aes(x = nodes, y = value) +
+  geom_col(fill = "steelblue") +
+  labs(title = "Diagramme d'inertie (Méthode du coude)",
+       x = "Nombre de classes (potentiel)",
+       y = "Inertie (Hauteur du saut)") +
+  theme_minimal()
+```
+\medskip
+
+**Interprétation**
+
+L'examen du diagramme d'inertie (méthode du coude) montre une rupture nette après le 3ème saut. Nous allons donc retenir une partition en 3 classes.
+
+\medskip
+```{r}
+# Nous allons garder les 3 groupes 
+groupes <- cutree(temp.clust, k = 3)
+
+# Ajouter les groupes obtenus à la base de données
+student$grp <- as.factor(groupes)
+
+# Calculer les caractéristiques moyennes de chaque groupe
+profils_moyennes <- student %>%
+  
+  # Grouper les individus selon leur groupe
+  group_by(grp) %>%
+  
+  # Calculer la moyenne de chaque variable numérique dans chaque groupe
+  summarise(
+    across(
+      where(is.numeric),
+      ~ mean(.x, na.rm = TRUE)
+    )
+  ) %>%
+  
+  # Supprimer les variables peu pertinentes pour l'interprétation
+  select(-student_id, -part_time_job, -upcoming_deadline)
+
+# Transposer le tableau :
+# lignes = variables ; colonnes = groupes
+profils_moyennes %>%
+  column_to_rownames("grp") %>%
+  t() %>%
+  as.data.frame() %>%
+  rownames_to_column("Variable") %>%
+
+  # Arrondir les valeurs
+  mutate(
+    across(-Variable, ~ round(as.numeric(.x),2))) %>%
+
+  # Afficher le tableau
+  kable(
+    caption = "Profils moyens des groupes issus du clustering hiérarchique",
+    row.names = FALSE
+  )
+```
+\medskip
+
+**Descrption détaillés de chaque groupe :**
+
+* Groupe 1 (Les Performants Résilients): c’est le groupe avec les meilleurs notes en exam (29/100), plus que la moyenne). En analysant ce groupe, on observe qu’il passe environ 9.8h à travailler, 10.8h passé dans les écrans, ils sont très productive 51.9/100 et bonne concentration (37.1/100) et très bonne santé mentale (7.4/10). Mais un burnout de 40.9/100, assez élevé.
+ 
+* Groupe 2 (Les Étudiants en Fragilité) : c’est le groupe avec des notes moyennes en exam (14.6/100). En analysant ce groupe, on observe qu’il passe environ 8.4h à travailler, 11h passé dans les écrans, ils sont peu productive 30.1/100 et mauvaise concentration (24.2/100) et très mauvaise santé mentale (4.1/10). et un burnout de 39.3/100, bien élevé
+
+* Groupe 3 (En Burnout Critique) : c’est le groupe avec les pires notes en exam (10.6/100), au dessous de la moyenne). En analysant ce groupe, on observe qu’il passe environ 8.5h à travailler, 12h passé dans les écrans, ils sont pas productive 27.1/100 et mauvaise concentration (25.3/100) et très mauvaise santé mentale (4.5/10). et un burnout de 56.9/100, le plus élevé
+
+**Que peut-on tirer de cette analyse ?**
+
+* Le Groupe 1  surpasse largement les autres, non pas parce qu'il travaille énormément plus (9.8h contre 8.5h), mais parce que sa productivité (51.9) et sa concentration (37.1) sont presque le double des autres groupes. C'est la qualité du travail et non la quantité brute d'heures qui semble dicter la performance. 
+
+* Le Groupe 2 et le Groupe 3 se ressemblent sur beaucoup de points (faible concentration, faible santé mentale, temps d'étude et d'écran similaire). Cependant, le Groupe 2 réussit à maintenir un burnout plus bas (39.3) et une productivité plus éléve que le groupe 3, ainsi il obtient des notes légèrement supérieures à celles du Groupe 3. Il faut maintenir le burnout et avoir une bonne productivité pour réussir.
+
+
+*Petit rappel : Nous avions fait une régression linéaire entre burnout_level et exam_score dans lequel la valeur de Multiple R-squared = 0.1663 donc que 16% de la variance des notes sont expliquée par le burnout, ce résultat laissait supposer l'existence d'autres facteurs déterminants "cachés" dans les 83,4 % restants. L'analyse par clustering hiérarchique nous illustre que les autres facteurs pouvant impacté les résulats sont la productivité, la santé mentale, la concentration...*
+
+\newpage
+
+# Conclusion
+
+Notre analyse sur 5000 étudiants met en évidence que la performance académique ne dépend pas uniquement du temps consacré au travail, mais résulte d'un équilibre global entre habitude d'étude, productivité et bien-être psychologique. 
+
+Grâce aux analyses univariées et bivariées, on décourvre que ni le genre ni le niveau d'études n'ont d'effet significatif sur la réussite académiuqe, ce qui indique une certaine équité structurelle dans cet échantillon. Par ailleurs, les résultats nous confirment que le temps d'étude scolaire constitue un levier favorable à la réussité, mais son effet est particulièrement conditionné par d'autres facteursn notamment la concentration, la santé mentale et le niveau de burn-out.  À l’inverse, un épuisement élevé apparaît associé à une baisse significative de performance, tandis qu’un usage numérique excessif peut accentuer cette fragilité.
+
+L'ACP nous a permis de mettre en évidence cette opposition entre variables liées à la performance (productivité,score d'examen) et celles associées à la fatigué et au mal-être. Les méthodes de classifiation, en particulier le k-means et le clustering hiérarchique, suggèrent de plus l'existence de profils différenciés des étudiants : une distinction entre les étudiants performants & équilibrés et les étudiants fragiles caractérisés par leur épuisement et une faible performance.
+
+Un résultat central de cette étude est que la qualité du travail semble primer sur sa quantité brute : les meilleurs profils ne se distinguent pas tant par davantage d’heures d’étude que par une meilleure efficacité cognitive et une gestion plus équilibrée du burnout. En définitive, cette étude suggère que la réussite académique repose moins sur l’accumulation d’heures de travail que sur une forme d’« écologie mentale » préservée. Optimiser les performances implique ainsi de privilégier la qualité de la concentration et la prévention de la fatigue cognitive plutôt que le seul volume horaire.
+
+
+
+
